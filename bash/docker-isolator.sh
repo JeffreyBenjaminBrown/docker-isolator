@@ -10,6 +10,7 @@ TRUSTED_DIR="$ISOLATOR_ROOT/trusted"
 STATE_HOME="${DOCKER_ISOLATOR_STATE_HOME:-${XDG_STATE_HOME:-${HOME:?}/.local/state}/docker-isolator}"
 CONTAINER_ROOT='/home/ubuntu/host'
 CONTAINER_CODEX_HOME='/home/ubuntu/.codex'
+CONTAINER_CARGO_HOME='/home/ubuntu/.cargo'
 CONTAINER_UID=1000
 CONTAINER_GID=1000
 
@@ -285,16 +286,29 @@ derive_identity() {
   CODEX_HOME="$INSTANCE_STATE/codex"
   PROTECTED_DIR="$INSTANCE_STATE/protected"
   MARKER="$INSTANCE_STATE/instance.conf"
+  # The image puts CARGO_HOME at the root of the project mount, which in a
+  # linked-worktree layout is the read-only family root, so cargo could not
+  # download crates. Give such an instance its own cargo home in external
+  # state instead. Not a writable dir in the family root: cargo on the host
+  # reads .cargo/config.toml from every parent of the directory it runs in,
+  # so an agent could plant build-time code for every sibling worktree.
+  if [ "$LAYOUT" = linked-worktree ]; then
+    CARGO_STATE="$INSTANCE_STATE/cargo"
+  else
+    CARGO_STATE=''
+  fi
 }
 
 validate_state_paths() {
   local p
   umask 077
-  for p in "$INSTANCE_STATE" "$CODEX_HOME" "$PROTECTED_DIR"; do
+  local dirs=("$INSTANCE_STATE" "$CODEX_HOME" "$PROTECTED_DIR")
+  [ -z "$CARGO_STATE" ] || dirs+=("$CARGO_STATE")
+  for p in "${dirs[@]}"; do
     [ ! -L "$p" ] || fail "refusing symlinked state path: $p"
   done
-  mkdir -p -- "$INSTANCE_STATE" "$CODEX_HOME" "$PROTECTED_DIR"
-  chmod 0700 -- "$INSTANCE_STATE" "$CODEX_HOME" "$PROTECTED_DIR"
+  mkdir -p -- "${dirs[@]}"
+  chmod 0700 -- "${dirs[@]}"
   if [ -f "$MARKER" ]; then
     grep -Fxq "wt_top=$WT_TOP" "$MARKER" || fail "state collision at $INSTANCE_STATE (worktree marker mismatch)"
     grep -Fxq "profile=$PROFILE_NAME" "$MARKER" || fail "state collision at $INSTANCE_STATE (profile marker mismatch)"
@@ -526,6 +540,11 @@ build_mount_args() {
     MOUNT_ARGS+=(--mount "type=bind,source=$CODEX_HOOK_SOURCE,target=$CONTAINER_CODEX_HOME/hooks.json,readonly")
     MOUNT_ARGS+=(--mount "type=bind,source=$CODEX_CONFIG_SOURCE,target=$CONTAINER_CODEX_HOME/config.toml,readonly")
   fi
+
+  if [ -n "$CARGO_STATE" ]; then
+    MOUNT_ARGS+=(--mount "type=bind,source=$CARGO_STATE,target=$CONTAINER_CARGO_HOME")
+    MOUNT_ARGS+=(-e "CARGO_HOME=$CONTAINER_CARGO_HOME")
+  fi
 }
 
 ensure_network() {
@@ -689,6 +708,7 @@ image:            ${DOCKER_ISOLATOR_IMAGE:-$PROFILE_IMAGE}
 network:          $PROFILE_NETWORK
 state:            $INSTANCE_STATE
 Codex state:      $CODEX_HOME
+cargo home:       ${CARGO_STATE:-<image default, inside the project mount>}
 container cwd:    $CONTAINER_WT
 EOF_DESC
   if [ -n "$PROFILE_PORT" ]; then printf 'published port:   %s:%s -> %s\n' "$PROFILE_PUBLISH_ADDRESS" "$PROFILE_PORT" "$PROFILE_PORT"; fi

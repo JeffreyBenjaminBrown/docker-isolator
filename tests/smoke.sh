@@ -54,6 +54,11 @@ grep -F -- 'target=/home/ubuntu/.codex/hooks.json,readonly' "$log" >/dev/null
 grep -F -- 'target=/home/ubuntu/.codex/config.toml,readonly' "$log" >/dev/null
 grep -F -- '<--cap-drop> <ALL>' "$log" >/dev/null
 grep -F -- '<no-new-privileges=true>' "$log" >/dev/null
+# A simple checkout's project mount is writable, so the image's CARGO_HOME
+# (inside it) stands.
+if grep -F -- 'CARGO_HOME' "$log" >/dev/null; then
+  echo 'simple layout overrode CARGO_HOME' >&2; exit 1
+fi
 
 # A second launch of the same state must refresh its read-only protected files
 # by replacing them, rather than attempting to overwrite them in place.
@@ -98,6 +103,11 @@ grep -F -- "source=$midi/.bare,target=/home/ubuntu/host/.bare" "$log" >/dev/null
 grep -F -- 'target=/home/ubuntu/host/worktrees/main/.git,readonly' "$log" >/dev/null
 ptr="$(find "$tmp/state-midi" -name worktree-dot-git -type f -print -quit)"
 grep -Fx 'gitdir: ../../.bare/worktrees/main' "$ptr" >/dev/null
+# The family root is read-only, so cargo gets a writable home in state.
+cargo_state="$(find "$tmp/state-midi" -maxdepth 2 -name cargo -type d -print -quit)"
+[ -n "$cargo_state" ]
+grep -F -- "<type=bind,source=$cargo_state,target=/home/ubuntu/.cargo>" "$log" >/dev/null
+grep -F -- '<-e> <CARGO_HOME=/home/ubuntu/.cargo>' "$log" >/dev/null
 
 # Read-only Git mode keeps worktree files writable but mounts metadata RO.
 log="$tmp/readonly.log"

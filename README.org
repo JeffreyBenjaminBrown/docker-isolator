@@ -381,6 +381,13 @@ By default persistent isolator state is below:
 Each worktree gets a path-hashed instance directory containing:
 
 - `codex/` — mounted at `/home/ubuntu/.codex`,
+- `cargo/` — linked-worktree layouts only: mounted at `/home/ubuntu/.cargo`
+  with `CARGO_HOME` pointed there, because the image's default
+  (`/home/ubuntu/host/.cargo`) lies in the read-only family root. A simple
+  checkout keeps the image's default, inside its writable project mount.
+  The cache is per worktree, not per family: a cargo home in the family root
+  would let one agent plant `.cargo/config.toml` build settings that host
+  cargo, and every sibling worktree, would read,
 - `protected/` — trusted copies/overlays used to pin Git metadata,
 - `instance.conf` — the expected worktree/profile/container identity.
 
